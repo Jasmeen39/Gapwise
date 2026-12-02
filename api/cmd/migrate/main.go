@@ -120,4 +120,3 @@ func printUsageAndExit() {
 	fmt.Fprintf(os.Stderr, "  down 1   Roll back the most recent migration (or specify N steps)\n")
 	os.Exit(1)
 }
-
