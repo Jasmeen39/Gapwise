@@ -1,122 +1,225 @@
 import { useCallback, useEffect, useState } from 'react';
+import { api } from './api';
+import type { Concept, ConceptWithRelations, CreateConceptInput, Edge } from './types';
+import { ConceptList } from './components/ConceptList';
+import { ConceptDetail } from './components/ConceptDetail';
+import { GraphVisualizer } from './components/GraphVisualizer';
+import { CreateConceptModal } from './components/CreateConceptModal';
 
-type HealthResponse = {
-  status: string;
-  service: string;
-};
-
-type ApiState =
-  | { kind: 'checking' }
-  | { kind: 'connected'; service: string }
-  | { kind: 'error'; message: string };
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080').replace(/\/$/, '');
+type ApiStatus = 'checking' | 'connected' | 'error';
+type ActiveTab = 'catalog' | 'graph';
 
 export default function App() {
-  const [apiState, setApiState] = useState<ApiState>({ kind: 'checking' });
+  const [apiStatus, setApiStatus] = useState<ApiStatus>('checking');
+  const [apiError, setApiError] = useState<string | null>(null);
 
-  const checkApi = useCallback(async () => {
-    setApiState({ kind: 'checking' });
+  const [activeTab, setActiveTab] = useState<ActiveTab>('catalog');
+  const [concepts, setConcepts] = useState<Concept[]>([]);
+  const [edges, setEdges] = useState<Edge[]>([]);
+
+  const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
+  const [selectedConceptDetail, setSelectedConceptDetail] = useState<ConceptWithRelations | null>(null);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+
+  // 1. Check Backend Health
+  const checkHealth = useCallback(async () => {
+    setApiStatus('checking');
     try {
-      const response = await fetch(`${API_BASE_URL}/health`, {
-        headers: { Accept: 'application/json' },
-      });
-      if (!response.ok) {
-        throw new Error(`API responded with HTTP ${response.status}`);
+      await api.checkHealth();
+      setApiStatus('connected');
+      setApiError(null);
+    } catch (err) {
+      setApiStatus('error');
+      setApiError(err instanceof Error ? err.message : 'Cannot connect to API server');
+    }
+  }, []);
+
+  // 2. Load Concepts and Graph
+  const loadData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const [conceptList, graphData] = await Promise.all([
+        api.listConcepts(),
+        api.getGraph(),
+      ]);
+      setConcepts(conceptList);
+      setEdges(graphData.edges);
+
+      // Select first concept if none selected
+      if (conceptList.length > 0 && !selectedConceptId) {
+        setSelectedConceptId(conceptList[0].id);
       }
-      const data = (await response.json()) as HealthResponse;
-      if (data.status !== 'ok') {
-        throw new Error('API returned an unexpected health status');
-      }
-      setApiState({ kind: 'connected', service: data.service });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown connection error';
-      setApiState({ kind: 'error', message });
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to load concept data');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedConceptId]);
+
+  // 3. Load Selected Concept Details
+  const loadConceptDetail = useCallback(async (id: string) => {
+    try {
+      const detail = await api.getConcept(id);
+      setSelectedConceptDetail(detail);
+    } catch (err) {
+      console.error('Failed to load concept details:', err);
     }
   }, []);
 
   useEffect(() => {
-    void checkApi();
-  }, [checkApi]);
+    void checkHealth();
+    void loadData();
+  }, [checkHealth, loadData]);
+
+  useEffect(() => {
+    if (selectedConceptId) {
+      void loadConceptDetail(selectedConceptId);
+    } else {
+      setSelectedConceptDetail(null);
+    }
+  }, [selectedConceptId, loadConceptDetail]);
+
+  // Action Handlers
+  const handleCreateConcept = async (input: CreateConceptInput) => {
+    const created = await api.createConcept(input);
+    await loadData();
+    setSelectedConceptId(created.id);
+  };
+
+  const handleDeleteConcept = async (id: string) => {
+    await api.deleteConcept(id);
+    setSelectedConceptId(null);
+    setSelectedConceptDetail(null);
+    await loadData();
+  };
+
+  const handleAddPrerequisite = async (conceptId: string, prerequisiteId: string) => {
+    await api.addPrerequisite(conceptId, prerequisiteId);
+    await Promise.all([loadConceptDetail(conceptId), loadData()]);
+  };
+
+  const handleRemovePrerequisite = async (conceptId: string, prerequisiteId: string) => {
+    await api.removePrerequisite(conceptId, prerequisiteId);
+    await Promise.all([loadConceptDetail(conceptId), loadData()]);
+  };
 
   return (
     <main className="page-shell">
+      {/* Top Header */}
       <header className="topbar">
-        <div className="brand-mark" aria-hidden="true">LG</div>
-        <div>
-          <p className="eyebrow">SPRINT 0 · PROJECT FOUNDATION</p>
-          <h1>Learning Gap Detection Engine</h1>
+        <div className="brand-mark" aria-hidden="true">GW</div>
+        <div className="topbar-info">
+          <p className="eyebrow">SPRINT 1 · KNOWLEDGE DOMAIN & GRAPH</p>
+          <h1>Gapwise Concept Explorer</h1>
+        </div>
+        <div className="topbar-health">
+          <span className={`status-dot ${apiStatus}`} title={`Backend Status: ${apiStatus}`} />
+          <span className="health-label">
+            {apiStatus === 'connected' ? 'API Online' : apiStatus === 'checking' ? 'Connecting...' : 'Offline'}
+          </span>
+          <button type="button" className="btn-refresh" onClick={() => { void checkHealth(); void loadData(); }} title="Refresh">
+            ↻
+          </button>
         </div>
       </header>
 
-      <section className="hero">
-        <p className="eyebrow">BUILDING THE FOUNDATION</p>
-        <h2>Learn what to practise next.</h2>
-        <p className="hero-copy">
-          We are building a system that connects your problem-solving history to DSA concepts,
-          finds likely learning gaps, and recommends a meaningful next step.
-        </p>
-      </section>
-
-      <section className="connection-card" aria-labelledby="connection-title">
-        <div className="card-heading">
-          <div>
-            <p className="eyebrow">DEVELOPMENT CHECK</p>
-            <h3 id="connection-title">Backend connection</h3>
-          </div>
-          <span className={`status-dot ${apiState.kind}`} aria-hidden="true" />
-        </div>
-
-        {apiState.kind === 'checking' && (
-          <p className="status-copy" role="status">Checking the API health endpoint…</p>
-        )}
-        {apiState.kind === 'connected' && (
-          <div className="result-block success" role="status">
-            <strong>Connected</strong>
-            <span>{apiState.service} responded successfully.</span>
-          </div>
-        )}
-        {apiState.kind === 'error' && (
-          <div className="result-block failure" role="status">
-            <strong>Could not connect</strong>
-            <span>{apiState.message}</span>
-            <span className="hint">Start the Go API on port 8080, then try again.</span>
-          </div>
-        )}
-
-        <div className="card-footer">
-          <code>GET {API_BASE_URL}/health</code>
-          <button type="button" onClick={() => void checkApi()} disabled={apiState.kind === 'checking'}>
-            {apiState.kind === 'checking' ? 'Checking…' : 'Check again'}
+      {/* Hero / Navigation Tabs */}
+      <section className="controls-bar">
+        <div className="nav-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'catalog'}
+            className={`tab-btn ${activeTab === 'catalog' ? 'active' : ''}`}
+            onClick={() => setActiveTab('catalog')}
+          >
+            Concepts & Details ({concepts.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'graph'}
+            className={`tab-btn ${activeTab === 'graph' ? 'active' : ''}`}
+            onClick={() => setActiveTab('graph')}
+          >
+            Prerequisite Graph ({edges.length} edges)
           </button>
         </div>
+
+        <button type="button" className="btn-primary" onClick={() => setIsModalOpen(true)}>
+          + Create Concept
+        </button>
       </section>
 
-      <section className="next-section" aria-labelledby="next-title">
-        <p className="eyebrow">WHAT COMES NEXT</p>
-        <h3 id="next-title">Our first vertical slice</h3>
-        <div className="steps-grid">
-          <article className="step-card">
-            <span className="step-number">01</span>
-            <h4>Concepts</h4>
-            <p>Represent DSA topics and prerequisite relationships.</p>
-          </article>
-          <article className="step-card">
-            <span className="step-number">02</span>
-            <h4>Questions</h4>
-            <p>Connect each practice question to the concepts it tests.</p>
-          </article>
-          <article className="step-card">
-            <span className="step-number">03</span>
-            <h4>Evidence</h4>
-            <p>Use attempts to build a learner-specific performance profile.</p>
-          </article>
+      {/* Error Banner */}
+      {apiError && (
+        <div className="result-block failure" role="alert">
+          <strong>Backend Connection Notice:</strong>
+          <span>{apiError}</span>
+          <span className="hint">Make sure the Go API is running at http://localhost:8080 and PostgreSQL on port 5433.</span>
         </div>
-      </section>
+      )}
 
+      {/* Main Workspace Content */}
+      {isLoading ? (
+        <div className="loading-state">
+          <div className="spinner" />
+          <p>Loading concept catalog and graph data...</p>
+        </div>
+      ) : activeTab === 'catalog' ? (
+        <section className="catalog-layout">
+          <ConceptList
+            concepts={concepts}
+            selectedConceptId={selectedConceptId}
+            onSelectConcept={setSelectedConceptId}
+            onOpenCreateModal={() => setIsModalOpen(true)}
+          />
+
+          <div className="detail-container">
+            {selectedConceptDetail ? (
+              <ConceptDetail
+                concept={selectedConceptDetail}
+                allConcepts={concepts}
+                onSelectConcept={setSelectedConceptId}
+                onAddPrerequisite={handleAddPrerequisite}
+                onRemovePrerequisite={handleRemovePrerequisite}
+                onDeleteConcept={handleDeleteConcept}
+              />
+            ) : (
+              <div className="detail-empty">
+                <h3>Select a concept</h3>
+                <p>Choose a concept from the list on the left to inspect its prerequisites and dependents.</p>
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+        <section className="graph-layout">
+          <GraphVisualizer
+            concepts={concepts}
+            edges={edges}
+            selectedConceptId={selectedConceptId}
+            onSelectConcept={(id) => {
+              setSelectedConceptId(id);
+              setActiveTab('catalog');
+            }}
+          />
+        </section>
+      )}
+
+      {/* Create Concept Modal */}
+      <CreateConceptModal
+        isOpen={isModalOpen}
+        onClose={() => setIsModalOpen(false)}
+        onCreate={handleCreateConcept}
+      />
+
+      {/* Footer */}
       <footer className="page-footer">
-        <span>Learning Gap Detection Engine</span>
-        <span>Small increments. Tested decisions.</span>
+        <span>Gapwise — Concept Management & Prerequisite Graph</span>
+        <span>Directed Acyclic Graph (DAG) with Cycle Prevention</span>
       </footer>
     </main>
   );
