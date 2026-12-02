@@ -14,6 +14,8 @@ Sprint 1 (Concept Management & Prerequisite Graph) is complete and verified. The
 - Embedded SQL migrations (`api/cmd/migrate`) creating the concept/prerequisite schema and seeding 9 initial DSA concepts
 - Go unit tests (`go test`, `go vet`, `gofmt`) and frontend typecheck/build in GitHub Actions
 
+See [docs/SPRINT-1.md](docs/SPRINT-1.md) for the full Sprint 1 architecture, schema, API contracts, and verification details.
+
 ## Prerequisites
 
 On Windows, use PowerShell and install:

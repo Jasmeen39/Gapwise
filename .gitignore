@@ -20,3 +20,8 @@ coverage.out
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local development instructions
+/AGENTS.md
+/docs/ANTIGRAVITY.md
+/docs/DEVELOPMENT.md
